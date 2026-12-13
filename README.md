@@ -1,10 +1,18 @@
-# Phone Manager 0.3 · Bản thử nghiệm
+# Phone Manager 0.4 · Bản thử nghiệm
 [Tải APK cho cả hai máy](https://github.com/lehuunghi/Phone-manager/raw/refs/heads/main/PhoneManager.apk)
 
 Android 9+, không cần root. Chỉ dùng trên hai thiết bị của bạn. Chưa thử trên máy thật. APK ký bằng khóa thử nghiệm tạm thời, bản sau có thể phải gỡ bản cũ. SHA-256
 ```
-d911d5b2b1160d83de024e9d2daf930e34784586824391034e1c40b746d21a14
+183aac6fc6de49d3df0335c8ddc6f0f7cc6c9bc86ff53e2a2c8a9e38f95a45e0
 ```
+
+## Khóa và yêu cầu SMS trong 0.4
+Cài 0.4 trên cả hai thiết bị. Cần đặt PIN, hình vẽ hoặc mật khẩu màn hình Android. Bấm Mở khóa để xác thực. Khóa ngay hoặc đưa ứng dụng ra nền để khóa khi màn hình ứng dụng bị ẩn. Phiên nền đã bật vẫn có thể chia sẻ trạng thái SIM. Khóa áp dụng cả ba chế độ.
+
+1. Trên Redmi chọn Server, bật Nhận yêu cầu SMS từ máy ghép đôi trước khi bắt đầu phiên. Mặc định tắt. Dừng phiên để thu hồi. Mỗi phiên dùng mã riêng để bỏ qua bản nháp của phiên trước.
+2. POCO chọn Client, kết nối và chờ trạng thái cho phép. Nhập số và nội dung rồi chọn Yêu cầu máy kia gửi bằng SIM của máy đó. Nút gửi trực tiếp dùng SIM của máy đang cầm.
+3. Trong 45 giây, mở khóa app Redmi, kiểm tra bản nháp, chọn SIM và xác nhận gửi. Nếu không ai duyệt, tin không tự gửi. Giữ hai phiên mở để POCO nhận cập nhật. Trạng thái Android nhận yêu cầu không chứng minh SMS đã phát. Không có trạng thái gửi khi dùng ứng dụng SMS ngoài.
+4. Chỉ dùng giữa hai máy tin cậy. Quyền áp dụng cho thiết bị giữ khóa chung, không xác thực danh tính phần cứng. Nếu lộ khóa hãy đổi khóa trên VPS.
 
 ## VPS Linux dùng systemd + aaPanel
 Cần Python 3.8+, OpenSSL, git, quyền quản trị và cổng nội bộ 8765 còn trống. Dùng một tên miền con riêng trỏ về IP công cộng. Nếu VPS sau router, chuyển tiếp HTTPS 443 đến máy chạy aaPanel, không công khai cổng quản trị hoặc 8765.
@@ -16,14 +24,14 @@ cd Phone-manager
 python3 -B test.py
 bash install.sh
 ```
-Nếu đã cài 0.1, vào thư mục Phone-manager và chạy `git pull --ff-only`, `python3 -B test.py` rồi `bash install.sh`. Dịch vụ sẽ khởi động lại, giữ khóa hiện tại. Cài APK 0.3 trên cả hai máy.
+Nếu đã cài 0.1, vào thư mục Phone-manager và chạy `git pull --ff-only`, `python3 -B test.py` rồi `bash install.sh`. Dịch vụ sẽ khởi động lại, giữ khóa hiện tại. Cài APK 0.4 trên cả hai máy.
 
 1. Trong Website tạo site riêng như sim.example.com. Bật SSL với chứng chỉ hợp lệ và bắt buộc HTTPS.
 2. Trong Reverse Proxy chuyển toàn bộ đường dẫn / sang http://127.0.0.1:8765, giữ nguyên đường dẫn và header Authorization, cho phép GET, POST, DELETE. Tắt cache, ghi nội dung request và quy tắc đổi đường dẫn. Không cần Cloudflare. Không đặt trang đăng nhập aaPanel tại tên miền này.
 3. Thử `curl -i https://sim.example.com/A` (thay tên miền thật). Kết quả mong đợi là 403 vì chưa truyền khóa. Nếu 502, xem `systemctl status phone-manager` và cấu hình proxy. Trang chủ / trả 404 theo thiết kế.
 
 ## Thiết lập quyền lần đầu
-Nếu đang dùng 0.2 chỉ cần cập nhật APK, VPS giữ nguyên. Mở app, chọn các quyền cần dùng trên từng máy, bấm Xin quyền đã chọn rồi duyệt từng hộp thoại Android. Máy chỉ xem có thể bỏ qua. Mở lại bằng Kiểm tra và cấp quyền. Mục Cài đặt dẫn đến trang thông tin ứng dụng. Cấp quyền không tự bật phiên chia sẻ.
+Nếu đang dùng 0.2 hoặc 0.3 chỉ cần cập nhật APK, VPS giữ nguyên. Mở app, chọn các quyền cần dùng trên từng máy, bấm Xin quyền đã chọn rồi duyệt từng hộp thoại Android. Máy chỉ xem có thể bỏ qua. Mở lại bằng Kiểm tra và cấp quyền. Mục Cài đặt dẫn đến trang thông tin ứng dụng. Cấp quyền không tự bật phiên chia sẻ.
 
 ## Ghép đôi
 1. Từ thư mục dự án trong Terminal aaPanel chạy `bash pair.sh` bằng root. Mã chỉ dùng cho một máy, có hiệu lực 120 giây, tối đa 5 lần thử. Tạo mã mới sẽ hủy mã chưa dùng.

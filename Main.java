@@ -22,7 +22,9 @@ import org.json.*;
 public class Main extends Activity {
  SharedPreferences prefs;
  String savedKey="",savedUrl="";
- CheckBox background;
+ CheckBox background,allow;
+ String grant="";
+ TextView access;
  static final String ALIAS="phone-manager-v2";
  SecretKey storageKey()throws Exception{
   KeyStore store=KeyStore.getInstance("AndroidKeyStore");store.load(null);
@@ -72,13 +74,22 @@ public class Main extends Activity {
     String secret=new String(raw,"UTF-8");
     if(!secret.matches("[a-f0-9]{64}"))throw new IOException();
     runOnUiThread(()->{
-     if(current!=null||isDestroyed()||!pin.equals(key.getText().toString()))return;
+     if(!unlocked||current!=null||isDestroyed()||!pin.equals(key.getText().toString()))return;
      try{remember(u,secret);host.setText(u);note("Đã lưu ghép đôi");}catch(Exception e){note("Lỗi lưu khóa");}
     });
    }catch(Exception e){runOnUiThread(()->note("Ghép đôi lỗi. Kiểm tra URL, mã hoặc tạo mã mới."));}
   });
  }
- void direct(String tel,String msg){
+ static volatile String received="",submitted="";
+ static JSONObject report(Session s,String text)throws Exception{
+  return new JSONObject().put("text",text).put("grant",s.grant).put("received",received).put("submitted",submitted);
+ }
+ String outgoing="";
+ TextView progress;
+ AlertDialog popup;
+ boolean unlocked,authPending;
+ void direct(String tel,String msg){direct(tel,msg,"");}
+ void direct(String tel,String msg,String id){
   if(!tel.matches("[+]?[0-9]{3,15}")||msg.trim().isEmpty()||msg.length()>1600){note("Kiểm tra số và nội dung (1–1600 ký tự)");return;}
   if(checkSelfPermission(permission.SEND_SMS)!=0||checkSelfPermission(permission.READ_PHONE_STATE)!=0){
    requestPermissions(new String[]{permission.SEND_SMS,permission.READ_PHONE_STATE},9);
@@ -92,15 +103,20 @@ public class Main extends Activity {
     SubscriptionInfo sub=list.get(j);
     labels[j]="SIM "+(sub.getSimSlotIndex()+1)+" · "+sub.getCarrierName();
    }
-   new AlertDialog.Builder(this).setTitle("Chọn SIM trên máy này").setItems(labels,(dialog,i)->{
+   popup=new AlertDialog.Builder(this).setTitle("Chọn SIM trên máy này").setItems(labels,(dialog,i)->{
     int subId=list.get(i).getSubscriptionId();
     SmsManager sms=Build.VERSION.SDK_INT>=31?getSystemService(SmsManager.class).createForSubscriptionId(subId):SmsManager.getSmsManagerForSubscriptionId(subId);
     ArrayList<String> parts=sms.divideMessage(msg);
-    new AlertDialog.Builder(this).setTitle("Gửi tới "+tel+"?").setMessage(labels[i]+" · "+parts.size()+" phần, có thể mất phí\n\n"+msg)
+    popup=new AlertDialog.Builder(this).setTitle("Gửi tới "+tel+"?").setMessage(labels[i]+" · "+parts.size()+" phần, có thể mất phí\n\n"+msg)
      .setNegativeButton("Hủy",null).setPositiveButton("Gửi SMS",(d,w)->{
       try{
+       if(!unlocked)return;
+       if(!id.isEmpty()&&(pending==null||!id.equals(pending.optString("id"))||id.equals(submitted)||Math.abs(System.currentTimeMillis()-pending.optLong("time"))>45000)){
+        note("Yêu cầu đã xử lý, thay đổi hoặc hết hạn");return;
+       }
        if(parts.size()==1)sms.sendTextMessage(tel,null,msg,null,null);
        else sms.sendMultipartTextMessage(tel,null,parts,null,null);
+       if(!id.isEmpty()){submitted=id;open.setVisibility(8);fallback.setVisibility(8);draft.setText("Đã chuyển yêu cầu cho Android");}
        note("Đã yêu cầu gửi, chưa xác nhận phát thành công");
       }catch(Exception e){note("Không gửi được. Kiểm tra SIM và quyền SMS.");}
      }).show();
@@ -139,8 +155,8 @@ public class Main extends Activity {
     try{
      String txt=sims(this);
      if(active!=s||visible)return;
-     s.request(s.me,"POST",new JSONObject().put("text",txt));
-     JSONObject draft=s.request("/draft"+s.me.substring(1),"GET",null);
+     s.request(s.me,"POST",report(s,txt));
+     JSONObject draft=s.approvedDraft();
      update(s,draft==null?"Đang chia sẻ trạng thái SIM":"Có bản nháp SMS · Chạm để duyệt");
     }catch(Exception e){update(s,"Mất kết nối hoặc thiếu quyền SIM");}
    },0,12,TimeUnit.SECONDS);
@@ -153,12 +169,12 @@ public class Main extends Activity {
   public void onDestroy(){if(active==owner)active=null;jobs.shutdownNow();super.onDestroy();}
  }
  void endSync(){Sync.active=null;stopService(new Intent(this,Sync.class));}
- protected void onStart(){
-  super.onStart();Sync.visible=true;
+ void resumeSession(){
+  Sync.visible=true;
   Session s=Sync.active;
   if(s==null&&current==null)status.setText("Chưa kết nối");
   if(s!=null&&current==null){
-   background.setChecked(true);checks[0].setChecked(true);current=s;controls(false);send.setEnabled(s.read);status.setText("Đang tiếp tục phiên SIM");poll(s);
+   allow.setChecked(!s.grant.isEmpty());background.setChecked(true);checks[0].setChecked(true);current=s;controls(false);send.setEnabled(false);status.setText("Đang tiếp tục phiên SIM");poll(s);
   }
  }
  LinearLayout page;
@@ -200,7 +216,7 @@ public class Main extends Activity {
    row.setChecked(ok);row.setEnabled(!ok);box.addView(row);
   }
   ScrollView sc=new ScrollView(this);sc.addView(box);
-  new AlertDialog.Builder(this).setTitle("Quyền trên máy này").setView(sc)
+  popup=new AlertDialog.Builder(this).setTitle("Quyền trên máy này").setView(sc)
    .setNegativeButton("Đóng",null)
    .setNeutralButton("Cài đặt", (d,w)->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))))
    .setPositiveButton("Xin quyền đã chọn",(d,w)->{
@@ -211,15 +227,42 @@ public class Main extends Activity {
  }
  @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
   super.onRequestPermissionsResult(code,permissions,results);
-  if(code==42&&!isFinishing()&&!isDestroyed())permissionsPanel();
+  if(unlocked&&code==42&&!isFinishing()&&!isDestroyed())permissionsPanel();
  }
  public void onCreate(Bundle b){
-  super.onCreate(b);
+  super.onCreate(null);
   getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+  gate();
+ }
+ void gate(){
+  unlocked=false;
+  if(popup!=null){popup.dismiss();popup=null;}
+  page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);
+  page.setGravity(Gravity.CENTER);page.setPadding(dp(30),dp(40),dp(30),dp(40));
+  page.setBackgroundColor(0xfff1f7fa);setContentView(page);
+  label("Phone Manager",30);
+  label("Ứng dụng đã khóa. Dùng khóa màn hình của điện thoại để tiếp tục.",17);
+  button("Mở khóa",()->{
+   if(authPending)return;
+   KeyguardManager km=getSystemService(KeyguardManager.class);
+   Intent auth=km.createConfirmDeviceCredentialIntent("Phone Manager","Xác thực để xem dữ liệu và quản lý SMS");
+   if(!km.isDeviceSecure()||auth==null){note("Hãy đặt PIN, mật khẩu hoặc hình mở khóa trong cài đặt Android.");return;}
+   try{authPending=true;startActivityForResult(auth,84);}
+   catch(Exception e){authPending=false;note("Không thể mở xác thực Android");}
+  });
+ }
+ protected void onActivityResult(int code,int result,Intent data){
+  super.onActivityResult(code,result,data);
+  if(code!=84||!authPending)return;
+  authPending=false;
+  if(result==RESULT_OK&&!isFinishing()){unlocked=true;buildPage();resumeSession();}
+ }
+ void buildPage(){
   ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(0xfff1f7fa);
   page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(20),dp(40),dp(20),dp(50));
   scroll.addView(page);setContentView(scroll);
   label("Phone Manager",30);
+  button("Khóa ngay",this::lockNow);
   label("THIẾT BỊ NÀY",13);
   device=select("A  ·  Redmi","B  ·  POCO");
   mode=select("Client  ·  Xem máy kia","Server  ·  Chia sẻ","Hybrid  ·  Hai chiều");
@@ -235,7 +278,8 @@ public class Main extends Activity {
   label("CHIA SẺ TỪ MÁY NÀY",13);
   label("Chỉ khi mở app. Máy ghép đôi có thể đọc nội dung đã chọn, kể cả mã xác thực trong SMS. Mỗi mục tối đa 100 dòng.",15);
   for(int i=0;i<4;i++){checks[i]=add(new CheckBox(this));checks[i].setText(names[i]);}
-  background=add(new CheckBox(this));background.setText("Chạy nền · Chỉ hai SIM và nhận bản nháp (Server/Hybrid)");
+  background=add(new CheckBox(this));background.setText("Chạy nền · Hai SIM và tùy chọn nhận bản nháp (Server/Hybrid)");
+  allow=add(new CheckBox(this));allow.setText("Server / Hybrid · Nhận yêu cầu SMS từ máy ghép đôi trong phiên này. Duyệt từng tin trước khi gửi.");
   start=button("Bắt đầu phiên",()->{if(current!=null){endSync();stop();}else begin();});
   status=label("Chưa kết nối",16);
   label("TIN NHẮN",13);
@@ -243,10 +287,12 @@ public class Main extends Activity {
   body=field("Nội dung SMS");body.setSingleLine(false);body.setMaxLines(5);
   button("Gửi trực tiếp bằng SIM máy này",()->direct(to.getText().toString(),body.getText().toString()));
   button("Gửi qua app SMS máy này",()->compose(to.getText().toString(),body.getText().toString()));
-  send=button("Chuyển bản nháp sang máy kia",()->sendDraft());
+  access=label("",15);
+  send=button("Yêu cầu máy kia gửi bằng SIM của máy đó",()->sendDraft());
+  progress=label("Cần xác nhận trên máy kia. Yêu cầu có hiệu lực 45 giây.",15);
   draft=label("",16);
   open=button("Duyệt và gửi trực tiếp trên máy này",()->{
-   if(pending!=null)direct(pending.optString("to"),pending.optString("body"));
+   if(pending!=null)direct(pending.optString("to"),pending.optString("body"),pending.optString("id"));
   });
   fallback=button("Mở bản nháp trong ứng dụng SMS",()->{
    if(pending!=null)compose(pending.optString("to"),pending.optString("body"));
@@ -259,10 +305,10 @@ public class Main extends Activity {
   try{startActivity(new Intent(Intent.ACTION_SENDTO,Uri.parse("smsto:"+tel)).putExtra("sms_body",msg));}
   catch(Exception e){note("Không mở được ứng dụng SMS");}
  }
- void reset(){pending=null;open.setVisibility(8);fallback.setVisibility(8);draft.setText("");info.setText("");send.setEnabled(false);}
+ void reset(){grant="";access.setText("");pending=null;open.setVisibility(8);fallback.setVisibility(8);draft.setText("");info.setText("");send.setEnabled(false);}
  void controls(boolean enabled){
   for(View v:new View[]{host,key,mode,device})v.setEnabled(enabled);
-  background.setEnabled(enabled);
+  background.setEnabled(enabled);allow.setEnabled(enabled);
   for(View v:checks)v.setEnabled(enabled);
   start.setText(enabled?"Bắt đầu phiên":"Dừng phiên");
  }
@@ -288,25 +334,37 @@ public class Main extends Activity {
    }
    if(!ask.isEmpty()){requestPermissions(ask.toArray(new String[0]),7);note("Sau khi cấp quyền, bấm bắt đầu lại. Bỏ chọn mục bị từ chối.");return;}
    current=new Session(url,code,device.getSelectedItemPosition()==0,m,flags);
+   if(current.share&&allow.isChecked())current.grant=UUID.randomUUID().toString();
    prefs.edit().putInt("device",device.getSelectedItemPosition()).putInt("mode",m).apply();
    if(background.isChecked()){
     Sync.active=current;
     try{startForegroundService(new Intent(this,Sync.class));}catch(Exception fail){Sync.active=null;current=null;note("Không khởi động được dịch vụ nền");return;}
    }
-   controls(false);send.setEnabled(m!=1);status.setText("Đang kết nối…");poll(current);
+   controls(false);send.setEnabled(false);status.setText("Đang kết nối…");poll(current);
   }catch(Exception e){note("Kiểm tra cấu hình");}
  }
  void stop(){
-  Session s=current;current=null;timer.removeCallbacksAndMessages(null);controls(true);reset();status.setText("Đã dừng");
+  allow.setChecked(false);Session s=current;current=null;timer.removeCallbacksAndMessages(null);controls(true);reset();status.setText("Đã dừng");
   if(s!=null&&s.share)worker.execute(()->{try{s.request(s.me,"DELETE",null);}catch(Exception ignored){}});
  }
  protected void onStop(){
-  super.onStop();Sync.visible=false;
+  super.onStop();if(unlocked)lockNow();
+ }
+ void lockNow(){
+  Sync.visible=false;
   if(current!=null&&current==Sync.active){current=null;timer.removeCallbacksAndMessages(null);reset();controls(true);}
   else stop();
+  savedKey="";savedUrl="";key.setText("");body.setText("");to.setText("");outgoing="";
+  gate();
  }
  protected void onDestroy(){worker.shutdown();super.onDestroy();}
  static class Session {
+  String grant="";
+  JSONObject approvedDraft()throws Exception{
+   if(grant.isEmpty())return null;
+   JSONObject d=request("/draft"+me.substring(1),"GET",null);
+   return d!=null&&grant.equals(d.optString("grant"))&&!d.optString("id").isEmpty()?d:null;
+  }
   final String base,me,other,token;
   final boolean share,read;
   final boolean[] flags;
@@ -354,11 +412,15 @@ public class Main extends Activity {
   Session s=current;if(s==null||!s.read)return;
   String tel=to.getText().toString(),msg=body.getText().toString();
   if(!tel.matches("[+]?[0-9]{3,15}")||msg.trim().isEmpty()||msg.length()>1600){note("Kiểm tra số và nội dung (tối đa 1600 ký tự)");return;}
+  String ticket=grant;if(ticket.isEmpty())return;
+  String id=UUID.randomUUID().toString();outgoing=id;
+  progress.setText("Đang chuyển yêu cầu…");
   worker.execute(()->{
    if(current!=s)return;
-   try{s.request("/draft"+s.other.substring(1),"POST",new JSONObject().put("to",tel).put("body",msg));
-    timer.post(()->{if(current==s)note("Đã chuyển lên VPS trong 45 giây. Cần xác nhận ở máy kia.");});
-   }catch(Exception e){timer.post(()->note("Không chuyển được bản nháp"));}
+   try{s.request("/draft"+s.other.substring(1),"POST",new JSONObject().put("grant",ticket).put("id",id).put("to",tel).put("body",msg));
+    timer.post(()->{if(current==s&&id.equals(outgoing))progress.setText("VPS đã nhận · Đang chờ máy kia duyệt");});
+    timer.postDelayed(()->{if(current==s&&id.equals(outgoing)){progress.setText("Chưa có xác nhận. Kiểm tra trước khi gửi lại.");outgoing="";}},45000);
+   }catch(Exception e){timer.post(()->{if(current==s&&id.equals(outgoing))progress.setText("Lỗi chuyển yêu cầu. Kiểm tra trước khi thử lại.");});}
   });
  }
  static String date(long time){return new java.text.SimpleDateFormat("dd/MM HH:mm:ss",Locale.US).format(new Date(time));}
@@ -400,18 +462,29 @@ public class Main extends Activity {
     if(current!=s)return;
     if(s.share){
      String text=snapshot(s);if(current!=s)return;
-     s.request(s.me,"POST",new JSONObject().put("text",text));
+     s.request(s.me,"POST",report(s,text));
     }
     JSONObject remote=s.read?s.request(s.other,"GET",null):null;
-    JSONObject d=s.share?s.request("/draft"+s.me.substring(1),"GET",null):null;
+    JSONObject d=s.share?s.approvedDraft():null;
     timer.post(()->{
      if(current!=s)return;
      status.setText((s.share?"Đang chia sẻ · ":"")+"VPS kết nối lúc "+date(System.currentTimeMillis()));
      info.setText(!s.read?"Chế độ Server":remote==null?"Chờ máy kia hoặc dữ liệu đã hết hạn":"Cập nhật "+date(remote.optLong("time"))+"\n\n"+remote.optString("text"));
+     grant=remote==null?"":remote.optString("grant");
+     send.setEnabled(s.read&&!grant.isEmpty());
+     access.setText(s.read?(grant.isEmpty()?"Máy kia chưa cho phép nhận yêu cầu SMS":"Máy kia đang nhận yêu cầu SMS"):"");
+     if(remote!=null&&!outgoing.isEmpty()){
+      if(outgoing.equals(remote.optString("submitted"))){progress.setText("Máy kia đã yêu cầu Android gửi SMS. Chưa có xác nhận phát.");outgoing="";}
+      else if(outgoing.equals(remote.optString("received")))progress.setText("Máy kia đã nhận · Chờ duyệt");
+     }
+     if(d!=null&&!d.optString("id").isEmpty()){
+      received=d.optString("id");
+      if(received.equals(submitted)){pending=null;open.setVisibility(8);fallback.setVisibility(8);draft.setText("Đã chuyển yêu cầu cho Android");return;}
+     }
      pending=d;open.setVisibility(d==null?8:0);fallback.setVisibility(d==null?8:0);
      draft.setText(d==null?"":"Bản nháp từ máy kia\n"+d.optString("to")+"\n"+d.optString("body"));
     });
-   }catch(Exception e){timer.post(()->{if(current==s){reset();send.setEnabled(s.read);status.setText("Lỗi kết nối. Kiểm tra HTTPS, khóa và giờ hai máy. Đang thử lại…");}});}
+   }catch(Exception e){timer.post(()->{if(current==s){reset();send.setEnabled(false);status.setText("Lỗi kết nối. Kiểm tra HTTPS, khóa và giờ hai máy. Đang thử lại…");}});}
    timer.postDelayed(()->poll(s),12000);
   });
  }
