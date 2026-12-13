@@ -1,9 +1,9 @@
-# Phone Manager 0.2 · Bản thử nghiệm
+# Phone Manager 0.3 · Bản thử nghiệm
 [Tải APK cho cả hai máy](https://github.com/lehuunghi/Phone-manager/raw/refs/heads/main/PhoneManager.apk)
 
 Android 9+, không cần root. Chỉ dùng trên hai thiết bị của bạn. Chưa thử trên máy thật. APK ký bằng khóa thử nghiệm tạm thời, bản sau có thể phải gỡ bản cũ. SHA-256
 ```
-d2a0d2145e395851c3ad8b0711dd477b949b9262d47ccbff0f8d14aaaaa8f4f7
+d911d5b2b1160d83de024e9d2daf930e34784586824391034e1c40b746d21a14
 ```
 
 ## VPS Linux dùng systemd + aaPanel
@@ -16,11 +16,14 @@ cd Phone-manager
 python3 -B test.py
 bash install.sh
 ```
-Nếu đã cài 0.1, vào thư mục Phone-manager và chạy `git pull --ff-only`, `python3 -B test.py` rồi `bash install.sh`. Dịch vụ sẽ khởi động lại, giữ khóa hiện tại. Cài APK 0.2 trên cả hai máy.
+Nếu đã cài 0.1, vào thư mục Phone-manager và chạy `git pull --ff-only`, `python3 -B test.py` rồi `bash install.sh`. Dịch vụ sẽ khởi động lại, giữ khóa hiện tại. Cài APK 0.3 trên cả hai máy.
 
 1. Trong Website tạo site riêng như sim.example.com. Bật SSL với chứng chỉ hợp lệ và bắt buộc HTTPS.
 2. Trong Reverse Proxy chuyển toàn bộ đường dẫn / sang http://127.0.0.1:8765, giữ nguyên đường dẫn và header Authorization, cho phép GET, POST, DELETE. Tắt cache, ghi nội dung request và quy tắc đổi đường dẫn. Không cần Cloudflare. Không đặt trang đăng nhập aaPanel tại tên miền này.
 3. Thử `curl -i https://sim.example.com/A` (thay tên miền thật). Kết quả mong đợi là 403 vì chưa truyền khóa. Nếu 502, xem `systemctl status phone-manager` và cấu hình proxy. Trang chủ / trả 404 theo thiết kế.
+
+## Thiết lập quyền lần đầu
+Nếu đang dùng 0.2 chỉ cần cập nhật APK, VPS giữ nguyên. Mở app, chọn các quyền cần dùng trên từng máy, bấm Xin quyền đã chọn rồi duyệt từng hộp thoại Android. Máy chỉ xem có thể bỏ qua. Mở lại bằng Kiểm tra và cấp quyền. Mục Cài đặt dẫn đến trang thông tin ứng dụng. Cấp quyền không tự bật phiên chia sẻ.
 
 ## Ghép đôi
 1. Từ thư mục dự án trong Terminal aaPanel chạy `bash pair.sh` bằng root. Mã chỉ dùng cho một máy, có hiệu lực 120 giây, tối đa 5 lần thử. Tạo mã mới sẽ hủy mã chưa dùng.

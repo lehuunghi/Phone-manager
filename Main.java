@@ -183,6 +183,36 @@ public class Main extends Activity {
  Spinner select(String... items){Spinner v=add(new Spinner(this));v.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,items));return v;}
  Button button(String s,Runnable r){Button b=add(new Button(this));b.setText(s);b.setAllCaps(false);b.setOnClickListener(v->r.run());return b;}
  void note(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
+ void permissionsPanel(){
+  String[] all={permission.READ_PHONE_STATE,permission.READ_CONTACTS,permission.READ_SMS,permission.READ_CALL_LOG,permission.SEND_SMS,permission.POST_NOTIFICATIONS};
+  String[] titles={"Xem trạng thái SIM","Đọc danh bạ","Đọc SMS (có thể gồm OTP)","Đọc nhật ký cuộc gọi","Gửi SMS có xác nhận","Thông báo phiên nền"};
+  int count=Build.VERSION.SDK_INT>=33?6:5;
+  LinearLayout box=new LinearLayout(this);
+  box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(8),dp(20),dp(8));
+  TextView help=new TextView(this);
+  help.setText("Chọn tính năng cần dùng trên máy này. Máy chỉ xem dữ liệu từ xa có thể bỏ qua. Cấp quyền không tự bật chia sẻ. Android có thể chặn quyền SMS hoặc nhật ký.");
+  box.addView(help);
+  CheckBox[] rows=new CheckBox[count];
+  for(int i=0;i<count;i++){
+   boolean ok=checkSelfPermission(all[i])==0;
+   CheckBox row=new CheckBox(this);rows[i]=row;
+   row.setText(titles[i]+(ok?" · đã cấp":" · chưa cấp"));
+   row.setChecked(ok);row.setEnabled(!ok);box.addView(row);
+  }
+  ScrollView sc=new ScrollView(this);sc.addView(box);
+  new AlertDialog.Builder(this).setTitle("Quyền trên máy này").setView(sc)
+   .setNegativeButton("Đóng",null)
+   .setNeutralButton("Cài đặt", (d,w)->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))))
+   .setPositiveButton("Xin quyền đã chọn",(d,w)->{
+    ArrayList<String> missing=new ArrayList<>();
+    for(int i=0;i<count;i++)if(rows[i].isEnabled()&&rows[i].isChecked())missing.add(all[i]);
+    if(!missing.isEmpty())requestPermissions(missing.toArray(new String[0]),42);
+   }).show();
+ }
+ @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
+  super.onRequestPermissionsResult(code,permissions,results);
+  if(code==42&&!isFinishing()&&!isDestroyed())permissionsPanel();
+ }
  public void onCreate(Bundle b){
   super.onCreate(b);
   getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
@@ -196,6 +226,11 @@ public class Main extends Activity {
   host=field("https://sim.example.com");
   key=field("Mã 6 số từ VPS");key.setInputType(18);key.setSaveEnabled(false);loadKey();
   button("Ghép đôi",this::pair);
+  button("Kiểm tra và cấp quyền",this::permissionsPanel);
+  if(!prefs.getBoolean("intro3",false)){
+   prefs.edit().putBoolean("intro3",true).apply();
+   permissionsPanel();
+  }
   button("Quên máy chủ",()->{endSync();stop();prefs.edit().clear().apply();savedKey="";savedUrl="";host.setText("");key.setText("");key.setHint("Mã 6 số từ VPS");});
   label("CHIA SẺ TỪ MÁY NÀY",13);
   label("Chỉ khi mở app. Máy ghép đôi có thể đọc nội dung đã chọn, kể cả mã xác thực trong SMS. Mỗi mục tối đa 100 dòng.",15);
