@@ -8,12 +8,15 @@ if [ ! -e /etc/phone-manager.key ]; then
 fi
 secret=$(cat /etc/phone-manager.key)
 printf 'PHONE_TOKEN=%s\n' "$(printf 'auth:%s' "$secret" | sha256sum | cut -d' ' -f1)" >/etc/phone-manager.env
+printf "PHONE_KEY=%s\n" "$secret" >>/etc/phone-manager.env
 cat >/etc/systemd/system/phone-manager.service <<'UNIT'
 [Unit]
 Description=Phone Manager relay
 After=network.target
 [Service]
 DynamicUser=yes
+RuntimeDirectory=phone-manager
+RuntimeDirectoryMode=0700
 EnvironmentFile=/etc/phone-manager.env
 ExecStart=/usr/bin/python3 /opt/phone-manager/relay.py
 Restart=on-failure

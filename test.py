@@ -22,5 +22,19 @@ assert req('A')[0]==204
 relay.cache['/draftB']=(time.monotonic()-46,data)
 server.service_actions()
 assert req('draftB')[0]==204
+import tempfile
+os.environ['PHONE_KEY']='b'*64
+with tempfile.TemporaryDirectory() as tmp:
+    relay.pair_file=tmp+'/pair'
+    def issue(delta=120):
+        with open(relay.pair_file,'w') as f: f.write(f'{int(time.time())+delta} 012345 5')
+    issue()
+    assert req('pair','POST',b'012345')==(200,b'b'*64)
+    assert req('pair','POST',b'012345')[0]==403
+    issue(-1)
+    assert req('pair','POST',b'012345')[0]==403
+    issue()
+    for i in range(5): assert req('pair','POST',b'111111')[0]==403
+    assert req('pair','POST',b'012345')[0]==403
 server.shutdown()
 print('OK')

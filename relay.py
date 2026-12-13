@@ -5,12 +5,43 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 secret = os.environ['PHONE_TOKEN']
 assert len(secret) >= 32
 cache = {}
+pair_file = '/run/phone-manager/pair'
+
+def redeem(pin):
+    with lock:
+        try:
+            with open(pair_file) as source:
+                expiry, expected, tries = source.read().split()
+            os.unlink(pair_file)
+            if time.time() >= int(expiry):
+                return None
+            if hmac.compare_digest(expected.encode(),pin):
+                return os.environ['PHONE_KEY'].encode()
+            if int(tries)>1:
+                with open(pair_file,'x') as target:
+                    target.write(f'{expiry} {expected} {int(tries)-1}')
+        except (OSError, ValueError, KeyError):
+            pass
+    return None
+
 lock = threading.Lock()
 
 class Relay(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.0'
     def handle_request(self):
         self.connection.settimeout(12)
+        if self.path=='/pair' and self.command=='POST':
+            if self.headers.get('Content-Length')!='6':
+                return self.send_error(400)
+            key=redeem(self.rfile.read(6))
+            if not key:
+                return self.send_error(403)
+            self.send_response(200)
+            self.send_header('Cache-Control','no-store')
+            self.send_header('Content-Length',str(len(key)))
+            self.end_headers()
+            self.wfile.write(key)
+            return
         if self.path not in ('/A', '/B', '/draftA', '/draftB'):
             return self.send_error(404)
         if not hmac.compare_digest(self.headers.get('Authorization','').encode(), ('Bearer '+secret).encode()):
