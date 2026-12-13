@@ -5,7 +5,7 @@ import android.view.*;
 import android.widget.*;
 import android.content.*;
 import android.database.Cursor;
-import android.net.Uri;
+import android.net.*;
 import android.telephony.*;
 import android.provider.*;
 import android.Manifest.permission;
@@ -132,6 +132,18 @@ public class Main extends Activity {
   }
   return "SIM 1   "+slots[0]+"\nSIM 2   "+slots[1]+"\n";
  }
+ static class Retry {
+  int failures;
+  int fail(){int delay=Math.min(30,2<<failures);failures=Math.min(4,failures+1);return delay;}
+  void reset(){failures=0;}
+ }
+ static String problem(Exception error){
+  if(error instanceof SecurityException)return "Kiểm tra quyền điện thoại";
+  if(error instanceof javax.net.ssl.SSLException)return "Kiểm tra HTTPS và giờ hệ thống";
+  if(error instanceof GeneralSecurityException||"HTTP 403".equals(error.getMessage())||"HTTP 401".equals(error.getMessage()))return "Kiểm tra khóa ghép đôi";
+  if(error instanceof UnknownHostException||error instanceof NoRouteToHostException)return "Chưa có mạng hoặc lỗi DNS";
+  return "Chưa kết nối được VPS";
+ }
  public static class Sync extends Service {
   static volatile Session active;
   static volatile boolean visible;
@@ -150,23 +162,49 @@ public class Main extends Activity {
   public int onStartCommand(Intent intent,int flags,int id){
    if(intent==null||"stop".equals(intent.getAction())||active==null){active=null;stopSelf();return START_NOT_STICKY;}
    startForeground(41,notification("Đang chia sẻ trạng thái SIM"));
-   if(owner==null)jobs.scheduleWithFixedDelay(()->{
-    Session s=active;if(s==null||visible)return;
-    try{
-     String txt=sims(this);
-     if(active!=s||visible)return;
-     s.request(s.me,"POST",report(s,txt));
-     JSONObject draft=s.approvedDraft();
-     update(s,draft==null?"Đang chia sẻ trạng thái SIM":"Có bản nháp SMS · Chạm để duyệt");
-    }catch(Exception e){update(s,"Mất kết nối hoặc thiếu quyền SIM");}
-   },0,12,TimeUnit.SECONDS);
-   owner=active;return START_NOT_STICKY;
+   if(owner==null){
+    try{getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(changes);}
+    catch(RuntimeException ignored){}
+   }
+   owner=active;wake();return START_NOT_STICKY;
+  }
+  final Retry retry=new Retry();
+  ScheduledFuture<?> next;
+  final ConnectivityManager.NetworkCallback changes=new ConnectivityManager.NetworkCallback(){
+   public void onAvailable(Network network){wake();}
+  };
+  void wake(){
+   try{jobs.execute(()->{retry.reset();schedule(0);});}
+   catch(RejectedExecutionException ignored){}
+  }
+  void schedule(int seconds){
+   if(next!=null)next.cancel(false);
+   if(!jobs.isShutdown())next=jobs.schedule(this::tick,seconds,TimeUnit.SECONDS);
+  }
+  void tick(){
+   int delay=12;
+   Session s=active;
+   try{
+    if(s==null||visible)return;
+    String txt=sims(this);
+    if(active!=s||visible)return;
+    s.request(s.me,"POST",report(s,txt));
+    if(active!=s||visible)return;
+    JSONObject draft=s.approvedDraft();
+    retry.reset();
+    update(s,draft==null?"Đã đồng bộ SIM · "+date(System.currentTimeMillis()):"Có bản nháp SMS · Chạm để duyệt");
+   }catch(Exception error){
+    delay=retry.fail();
+    update(s,problem(error)+" · Thử lại sau "+delay+" giây");
+   }finally{schedule(delay);}
   }
   void update(Session s,String text){
    if(active==s&&!visible)getSystemService(NotificationManager.class).notify(41,notification(text));
   }
   public void onTimeout(int startId,int type){active=null;stopSelf();}
-  public void onDestroy(){if(active==owner)active=null;jobs.shutdownNow();super.onDestroy();}
+  public void onDestroy(){
+   try{getSystemService(ConnectivityManager.class).unregisterNetworkCallback(changes);}catch(RuntimeException ignored){}
+   if(active==owner)active=null;jobs.shutdownNow();super.onDestroy();}
  }
  void endSync(){Sync.active=null;stopService(new Intent(this,Sync.class));}
  void resumeSession(){
@@ -359,6 +397,7 @@ public class Main extends Activity {
  }
  protected void onDestroy(){worker.shutdown();super.onDestroy();}
  static class Session {
+  final Retry retry=new Retry();
   String grant="";
   JSONObject approvedDraft()throws Exception{
    if(grant.isEmpty())return null;
@@ -458,6 +497,7 @@ public class Main extends Activity {
   if(current!=s)return;
   if(background.isChecked()&&Sync.active!=s){stop();return;}
   worker.execute(()->{
+   int delay=12;
    try{
     if(current!=s)return;
     if(s.share){
@@ -466,6 +506,7 @@ public class Main extends Activity {
     }
     JSONObject remote=s.read?s.request(s.other,"GET",null):null;
     JSONObject d=s.share?s.approvedDraft():null;
+    s.retry.reset();
     timer.post(()->{
      if(current!=s)return;
      status.setText((s.share?"Đang chia sẻ · ":"")+"VPS kết nối lúc "+date(System.currentTimeMillis()));
@@ -484,8 +525,12 @@ public class Main extends Activity {
      pending=d;open.setVisibility(d==null?8:0);fallback.setVisibility(d==null?8:0);
      draft.setText(d==null?"":"Bản nháp từ máy kia\n"+d.optString("to")+"\n"+d.optString("body"));
     });
-   }catch(Exception e){timer.post(()->{if(current==s){reset();send.setEnabled(false);status.setText("Lỗi kết nối. Kiểm tra HTTPS, khóa và giờ hai máy. Đang thử lại…");}});}
-   timer.postDelayed(()->poll(s),12000);
+   }catch(Exception e){
+    delay=s.retry.fail();
+    String message=problem(e)+" · Thử lại sau "+delay+" giây";
+    timer.post(()->{if(current==s){reset();status.setText(message);}});
+   }
+   if(current==s)timer.postDelayed(()->poll(s),delay*1000L);
   });
  }
 }
